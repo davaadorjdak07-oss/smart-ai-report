@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS agent_memory (
 @contextmanager
 def get_conn():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     try:
@@ -92,6 +92,15 @@ def get_conn():
 def init_db():
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+
+
+def reset_db():
+    """Бүх өгөгдлийг устгана (файлыг устгахгүй — нээлттэй байгаа холболтуудад саад болохгүй)."""
+    init_db()
+    with get_conn() as conn:
+        for t in ["agent_messages", "agent_memory", "ai_summaries", "reports", "users", "departments"]:
+            conn.execute(f"DELETE FROM {t}")
+        conn.execute("DELETE FROM sqlite_sequence")
 
 
 # ---------- Нууц үг ----------

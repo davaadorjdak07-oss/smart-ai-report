@@ -2,6 +2,7 @@
 Ажиллуулах: python sample_data.py   (өгөгдлийн санг шинээр үүсгэнэ)"""
 import math
 import random
+import threading
 from datetime import date, timedelta
 
 import db
@@ -48,11 +49,26 @@ def category_for(task: str) -> str:
     return "Үндсэн ажил"
 
 
+_LOCK = threading.Lock()
+
+
+def generate_if_needed(max_age_days=3) -> bool:
+    """Демо горим: өгөгдөл байхгүй эсвэл хуучирсан бол нэг л удаа үүсгэнэ.
+    Streamlit олон хэрэглэгчийг нэг процесс дотор thread-ээр ажиллуулдаг тул lock ашиглана."""
+    with _LOCK:
+        db.init_db()
+        with db.get_conn() as conn:
+            users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            last = conn.execute("SELECT MAX(report_date) FROM reports").fetchone()[0]
+        if users and last and date.fromisoformat(last) >= date.today() - timedelta(days=max_age_days):
+            return False
+        generate()
+        return True
+
+
 def generate(days=200, seed=42):
     random.seed(seed)
-    if db.DB_PATH.exists():
-        db.DB_PATH.unlink()
-    db.init_db()
+    db.reset_db()
     for u in USERS:
         db.create_user(u[0], u[1], DEFAULT_PASSWORD, role=u[2], department=u[3], position=u[4])
 

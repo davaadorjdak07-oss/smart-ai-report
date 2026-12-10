@@ -1,7 +1,6 @@
 """SMART AI REPORT – Байгууллагын тайлан, ажлын ачааллыг бууруулах ухаалаг систем.
 Ажиллуулах: streamlit run app.py"""
 import os
-from datetime import date, timedelta
 from pathlib import Path
 
 import streamlit as st
@@ -30,14 +29,8 @@ st.session_state["demo"] = DEMO
 
 
 def ensure_demo_data():
-    """Демо горимд жишээ өгөгдлийг автоматаар үүсгэж, хуучирсан бол шинэчилнэ."""
-    if db.user_count() == 0:
-        sample_data.generate()
-        return
-    with db.get_conn() as conn:
-        last = conn.execute("SELECT MAX(report_date) FROM reports").fetchone()[0]
-    if last is None or date.fromisoformat(last) < date.today() - timedelta(days=3):
-        sample_data.generate()
+    """Демо горимд жишээ өгөгдлийг автоматаар үүсгэж, хуучирсан бол шинэчилнэ (давхар ажиллахаас хамгаалсан)."""
+    sample_data.generate_if_needed()
 
 
 DEMO_ACCOUNTS = [

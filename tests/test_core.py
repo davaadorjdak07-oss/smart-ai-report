@@ -90,3 +90,21 @@ def test_summary_prompt_has_no_real_names(mods):
     masked = mods["privacy"].NameMasker(facts).facts
     prompt = prompts.summary_prompt(masked)
     assert not [n for n in db.list_users()["full_name"] if n in prompt]
+
+
+def test_demo_seeding_is_safe_under_concurrency(mods):
+    import threading
+    import sample_data
+    errors, results = [], []
+
+    def run():
+        try:
+            results.append(sample_data.generate_if_needed())
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=run) for _ in range(5)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert not errors
+    assert mods["db"].user_count() == len(sample_data.USERS)
