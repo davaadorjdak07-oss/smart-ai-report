@@ -8,25 +8,56 @@ import streamlit as st
 
 import db
 import sample_data
-from views import agent_chat, ai_policy, ai_summary, dashboard, import_excel, ml_page, my_reports, report_entry, users
+from views import account, agent_chat, ai_policy, ai_summary, dashboard, import_excel, ml_page, my_reports, report_entry, users
 from views.common import can_manage
 
 st.set_page_config(page_title="SMART AI REPORT", page_icon="📊", layout="wide")
+
+# Cloud дээр код шинэчлэгдэхэд (hot reload) хуучин модуль санах ойд үлдэх тохиолдолд дахин ачаална
+if not hasattr(db, "database_url") or not hasattr(sample_data, "generate_if_needed"):
+    importlib.reload(db)
+    importlib.reload(sample_data)
 db.init_db()
 
 
-def is_demo() -> bool:
-    """Онлайн демо горим: Streamlit Community Cloud дээр (/mount/src) эсвэл SMART_REPORT_DEMO=1 үед."""
-    if os.environ.get("SMART_REPORT_DEMO") == "1" or Path(__file__).resolve().as_posix().startswith("/mount/src/"):
-        return True
+ON_CLOUD = Path(__file__).resolve().as_posix().startswith("/mount/src/")  # Streamlit Community Cloud
+
+
+def _secret(key, default=None):
+    if key in os.environ:
+        return os.environ[key]
     try:
-        return bool(st.secrets.get("DEMO_MODE", False))
+        return st.secrets.get(key, default)
     except Exception:  # noqa: BLE001 - secrets файл байхгүй
+        return default
+
+
+def is_demo() -> bool:
+    """Демо горим: DEMO_MODE/SMART_REPORT_DEMO асаалттай, эсвэл Cloud дээр байнгын мэдээллийн сан (DATABASE_URL) тохируулаагүй үед.
+    Cloud дээрх SQLite нь апп дахин асахад устдаг тул жинхэнэ өгөгдөлд DATABASE_URL заавал хэрэгтэй."""
+    flag = str(_secret("DEMO_MODE", _secret("SMART_REPORT_DEMO", ""))).lower()
+    if flag in ("1", "true", "yes"):
+        return True
+    if flag in ("0", "false", "no"):
         return False
+    return ON_CLOUD and not db.database_url()
 
 
 DEMO = is_demo()
 st.session_state["demo"] = DEMO
+
+
+def bootstrap_admin_from_secrets() -> bool:
+    """Жинхэнэ горимын анхны эхлэл: админыг secrets-ээс үүсгэнэ (онлайн дээр хэн нэгэн өөрийгөө админ болгохоос сэргийлнэ)."""
+    username, password = _secret("ADMIN_USERNAME"), _secret("ADMIN_PASSWORD")
+    if not (username and password) or db.user_count() > 0:
+        return False
+    try:
+        db.create_user(username, _secret("ADMIN_NAME", "Админ"), password, "admin",
+                       _secret("ADMIN_DEPARTMENT", "Удирдлага"), "Админ")
+    except db.IntegrityError:  # өөр сесс зэрэг үүсгэсэн
+        pass
+    return True
 
 
 def ensure_demo_data():
@@ -50,6 +81,10 @@ DEMO_ACCOUNTS = [
 def first_run():
     st.title("📊 SMART AI REPORT")
     st.subheader("Анхны тохиргоо")
+    if ON_CLOUD:
+        st.warning("Онлайн хувилбарын анхны админыг Streamlit-ийн **Secrets** хэсэгт `ADMIN_USERNAME`, `ADMIN_PASSWORD` "
+                   "гэж тохируулна уу (docs/DEPLOYMENT.md). Аюулгүй байдлын үүднээс энд админ үүсгэх боломжгүй.")
+        return
     st.write("Систем хоосон байна. Жишээ өгөгдлөөр турших эсвэл өөрийн админ эрхийг үүсгэнэ үү.")
     c1, c2 = st.columns(2)
     with c1, st.container(border=True):
@@ -90,6 +125,8 @@ def login():
 def main():
     if DEMO:
         ensure_demo_data()
+    else:
+        bootstrap_admin_from_secrets()
     if db.user_count() == 0:
         first_run()
         return
@@ -109,6 +146,7 @@ def main():
         "Ажилтан": [
             st.Page(report_entry.render, title="Тайлан оруулах", icon="📝", url_path="entry", default=True),
             st.Page(my_reports.render, title="Миний тайлан", icon="📋", url_path="my"),
+            st.Page(account.render, title="Миний бүртгэл", icon="🔑", url_path="account"),
             st.Page(ai_policy.render, title="AI ёс зүйн бодлого", icon="⚖️", url_path="policy"),
         ]
     }

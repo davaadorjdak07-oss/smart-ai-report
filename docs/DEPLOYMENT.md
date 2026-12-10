@@ -1,5 +1,29 @@
 # Байршуулах заавар (19-р хичээл: System deployment)
 
+## Сонголт 0 — Онлайн, жинхэнэ хэрэглээ (Streamlit Cloud + Neon PostgreSQL) ✅ санал болгох
+
+Ажилтнууд утас, компьютерээсээ хаанаас ч орно. Өгөгдөл Neon-ы үнэгүй PostgreSQL санд байнга хадгалагдана.
+Демо холбоос (багшид үзүүлэх) тусдаа хэвээр үлдэнэ.
+
+1. **Мэдээллийн сан үүсгэх:** https://neon.tech → *Sign up with GitHub* → *Create project* (нэр: `smart-ai-report`,
+   бүс: Singapore/AWS ap-southeast-1). Dashboard дээрх **Connection string**-ийг хуулна
+   (`postgresql://...neon.tech/neondb?sslmode=require` хэлбэртэй).
+2. **Хоёр дахь апп нийтлэх:** https://share.streamlit.io → *Create app* → repo `smart-ai-report`, branch `main`,
+   file `app.py`, URL жишээ нь `smart-ai-report-ajil`.
+3. Deploy дарахаас өмнө **Advanced settings → Secrets** хэсэгт:
+   ```toml
+   DATABASE_URL = "postgresql://...neon.tech/neondb?sslmode=require"
+   ADMIN_USERNAME = "admin"
+   ADMIN_PASSWORD = "Хүчтэй-нууц-үг-123"
+   ADMIN_NAME = "Таны нэр"
+   ```
+   (Secrets нь GitHub-д орохгүй, зөвхөн Streamlit дээр хадгалагдана.)
+4. Deploy → `admin`-ээр нэвтэрч **Хэрэглэгчид → Excel-ээр бөөнөөр** хэсгээс ажилтнуудаа нэмнэ. Татаж авсан
+   нэвтрэх мэдээллийг ажилтан бүрт өгнө. Ажилтан **Миний бүртгэл**-ээс нууц үгээ солино.
+
+> Анхаар: Онлайн хувилбарт Ollama байхгүй тул AI дүгнэлт/агент энгийн горимоор ажиллана. ML, самбар бүрэн ажиллана.
+> Бүрэн AI хэрэгтэй бол Сонголт A/B (Ollama-тай компьютер)-г ашиглаж, мөн ижил `DATABASE_URL`-ийг тохируулж болно.
+
 ## Сонголт A — Байгууллагын нэг компьютер/сервер дээр (санал болгох)
 Ollama-тай бүрэн AI боломж ажиллана, өгөгдөл байгууллагаас гарахгүй.
 

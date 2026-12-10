@@ -57,9 +57,7 @@ def generate_if_needed(max_age_days=3) -> bool:
     Streamlit олон хэрэглэгчийг нэг процесс дотор thread-ээр ажиллуулдаг тул lock ашиглана."""
     with _LOCK:
         db.init_db()
-        with db.get_conn() as conn:
-            users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-            last = conn.execute("SELECT MAX(report_date) FROM reports").fetchone()[0]
+        users, last = db.user_count(), db.last_report_date()
         if users and last and date.fromisoformat(last) >= date.today() - timedelta(days=max_age_days):
             return False
         generate()
@@ -131,5 +129,5 @@ def generate(days=200, seed=42):
 
 if __name__ == "__main__":
     n_users, n_reports = generate()
-    print(f"Жишээ өгөгдөл үүслээ: {n_users} хэрэглэгч, {n_reports} тайлангийн мөр -> {db.DB_PATH}")
+    print(f"Жишээ өгөгдөл үүслээ: {n_users} хэрэглэгч, {n_reports} тайлангийн мөр -> {'PostgreSQL' if db.is_postgres() else db.DB_PATH}")
     print(f"Бүх хэрэглэгчийн нууц үг: {DEFAULT_PASSWORD}  (жишээ нь admin / {DEFAULT_PASSWORD})")

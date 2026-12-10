@@ -1,8 +1,7 @@
-import sqlite3
-
 import streamlit as st
 
 import db
+import importer
 
 
 def render():
@@ -17,7 +16,9 @@ def render():
         st.info("Демо хувилбарт хэрэглэгч нэмэх, засах боломжийг хаасан (бусад үзэгчдэд нөлөөлөхгүйн тулд).")
         return
     departments = db.list_departments()
-    tab_new, tab_edit = st.tabs(["➕ Шинэ хэрэглэгч", "✏️ Засах"])
+    tab_new, tab_bulk, tab_edit = st.tabs(["➕ Шинэ хэрэглэгч", "📥 Excel-ээр бөөнөөр", "✏️ Засах"])
+    with tab_bulk:
+        bulk_import()
     with tab_new, st.form("new_user", clear_on_submit=True):
         c1, c2 = st.columns(2)
         username = c1.text_input("Нэвтрэх нэр*")
@@ -36,7 +37,7 @@ def render():
                     db.create_user(username, full_name, pw, role, department, position)
                     st.session_state["flash"] = f"{full_name} нэмэгдлээ."
                     st.rerun()
-                except sqlite3.IntegrityError:
+                except db.IntegrityError:
                     st.error("Ийм нэвтрэх нэр бүртгэлтэй байна.")
 
     with tab_edit:
@@ -56,3 +57,32 @@ def render():
                 db.update_user(int(uid), full_name, role, dep, position, active, pw or None)
                 st.session_state["flash"] = "Хадгалагдлаа."
                 st.rerun()
+
+
+def bulk_import():
+    st.write("Ажилтнуудаа нэг Excel файлаар нэг дор нэмнэ. Нууц үгийг хоосон орхивол систем үүсгэж өгнө.")
+    st.download_button("⬇️ Ажилтны загвар файл", importer.users_template_bytes(), file_name="ajiltnuud_zagvar.xlsx")
+    up = st.file_uploader("Ажилтнуудын Excel/CSV", type=["xlsx", "csv"], key="users_upload")
+    if not up:
+        return
+    try:
+        valid, errors = importer.parse_users(up)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Файл уншихад алдаа: {e}")
+        return
+    if errors:
+        st.warning("Алгасах мөрүүд:\n" + "\n".join(f"- {e}" for e in errors))
+    if valid.empty:
+        return
+    preview = valid.drop(columns="password").assign(role=valid["role"].map(db.ROLES))
+    st.dataframe(preview, hide_index=True, width="stretch")
+    if st.button(f"✅ {len(valid)} ажилтныг нэмэх", type="primary"):
+        importer.create_users(valid)
+        st.session_state["new_credentials"] = valid[["full_name", "username", "password"]].rename(
+            columns={"full_name": "Нэр", "username": "Нэвтрэх нэр", "password": "Түр нууц үг"})
+    if "new_credentials" in st.session_state:
+        cred = st.session_state["new_credentials"]
+        st.success(f"{len(cred)} ажилтан нэмэгдлээ. Доорх файлыг татаж, ажилтан бүрт нэвтрэх мэдээллийг нь өгнө үү. "
+                   "Нэвтэрсний дараа 'Миний бүртгэл' хэсгээс нууц үгээ солихыг сануулаарай.")
+        st.download_button("⬇️ Нэвтрэх мэдээлэл (CSV)", cred.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="nevtreh_medeelel.csv", mime="text/csv")

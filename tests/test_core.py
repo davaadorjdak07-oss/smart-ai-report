@@ -108,3 +108,22 @@ def test_demo_seeding_is_safe_under_concurrency(mods):
     [t.join() for t in threads]
     assert not errors
     assert mods["db"].user_count() == len(sample_data.USERS)
+
+
+def test_bulk_user_import(mods):
+    import io
+    imp, db = mods["importer"], mods["db"]
+    df = pd.DataFrame({"Нэвтрэх нэр": ["newbie", "admin", "bad name"], "Бүтэн нэр": ["Шинэ Хүн", "X", "Y"],
+                       "Хэлтэс": ["Санхүү", "Санхүү", "Санхүү"], "Эрх": ["Менежер", "Ажилтан", "Ажилтан"]})
+    buf = io.BytesIO()
+    df.to_excel(buf, index=False)
+    buf.seek(0)
+    buf.name = "u.xlsx"
+    valid, errors = imp.parse_users(buf)
+    assert list(valid["username"]) == ["newbie"] and len(errors) == 2
+    imp.create_users(valid)
+    pw = valid.iloc[0]["password"]
+    user = db.authenticate("newbie", pw)
+    assert user["role"] == "manager" and user["department"] == "Санхүү"
+    assert db.change_password(user["id"], pw, "шинэнууцүг123")
+    assert db.authenticate("newbie", "шинэнууцүг123")
