@@ -1,3 +1,4 @@
+"""Өдрийн тайлан оруулах — утсан дээр ч хялбар байхаар ажил бүрийг тусдаа жижиг формоор оруулна."""
 from datetime import date
 
 import pandas as pd
@@ -8,104 +9,91 @@ import db
 import ml
 from views.common import current_user
 
-
-def _empty_rows(n=3):
-    return pd.DataFrame(
-        {
-            "Ажил": [""] * n,
-            "Тайлбар": [""] * n,
-            "Ангилал": ["Үндсэн ажил"] * n,
-            "Цаг": [0.0] * n,
-            "Төлөв": ["Дууссан"] * n,
-            "Гүйцэтгэл %": [100] * n,
-            "Дуусах хугацаа": [None] * n,
-            "Асуудал": [""] * n,
-        }
-    ).astype({"Дуусах хугацаа": "datetime64[ns]"})
+DAY_LIMIT = 12  # Өдрийн нийт цаг үүнээс их бол сануулна
 
 
-def _txt(v):
-    return str(v).strip() if pd.notna(v) and str(v).strip() else None
+def _risk_for(user, task: dict, report_date) -> float | None:
+    """15-р хичээлийн ML загвараар шинэ ажлын хоцрох магадлал (0–1)."""
+    model = agent.get_delay_model()
+    if model is None:
+        return None
+    hist = db.load_reports(user_id=user["id"])
+    tasks = pd.DataFrame({"category": [task["category"]], "hours": [task["hours"]],
+                          "deadline": [pd.to_datetime(task["deadline"]) if task["deadline"] else pd.NaT]})
+    return float(ml.predict_risk(model, hist, user["id"], user.get("department"), tasks, report_date)[0])
 
 
-def rows_to_records(rows: pd.DataFrame, report_date) -> list[dict]:
-    records = []
-    for _, r in rows.iterrows():
-        deadline = pd.to_datetime(r["Дуусах хугацаа"], errors="coerce")
-        hours = pd.to_numeric(r["Цаг"], errors="coerce")
-        progress = pd.to_numeric(r["Гүйцэтгэл %"], errors="coerce")
-        status = r["Төлөв"] if r["Төлөв"] in db.STATUSES else "Дууссан"
-        records.append(
-            dict(
-                report_date=report_date.isoformat(),
-                task=str(r["Ажил"]).strip(),
-                description=_txt(r["Тайлбар"]),
-                category=r["Ангилал"] if pd.notna(r["Ангилал"]) else "Бусад",
-                hours=float(hours) if pd.notna(hours) else 0.0,
-                status=status,
-                progress=int(progress) if pd.notna(progress) else (100 if status == "Дууссан" else 0),
-                deadline=deadline.date().isoformat() if pd.notna(deadline) else None,
-                issues=_txt(r["Асуудал"]),
-            )
-        )
-    return records
+def _risk_label(p: float) -> str:
+    return "🔴 Өндөр" if p >= 0.6 else "🟡 Дунд" if p >= 0.4 else "🟢 Бага"
 
 
 def render():
     user = current_user()
-    st.header("📝 Өдрийн тайлан оруулах")
-    st.write(f"**{user['full_name']}** · {user.get('department') or '-'} · {user.get('position') or ''}")
+    st.header("📝 Өдрийн тайлан")
+    st.caption(f"{user['full_name']} · {user.get('department') or '-'}")
 
-    report_date = st.date_input("Тайлангийн огноо", value=date.today(), max_value=date.today(), format="YYYY-MM-DD")
+    from views.my_dashboard import open_tasks
+    ot = open_tasks(user["id"])
+    if not ot.empty:
+        soon = ot[ot["deadline"].notna() & (ot["deadline"].dt.date <= date.today() + pd.Timedelta(days=1))]
+        if len(soon):
+            st.info(f"⏰ {len(soon)} дуусаагүй ажлын хугацаа хэтэрсэн эсвэл маргаашаас өмнө дуусна. "
+                    "**📈 Миний самбар** хэсгээс шалгаж, дууссаныг нь тэмдэглээрэй.")
 
+    report_date = st.date_input("Огноо", value=date.today(), max_value=date.today(), format="YYYY-MM-DD")
     existing = db.load_reports(report_date, report_date, user_id=user["id"])
-    if not existing.empty:
-        st.info(f"Энэ өдөр аль хэдийн {len(existing)} ажил тайлагнасан ({existing['hours'].sum():g} цаг). Шинээр нэмж болно.")
+    done_hours = float(existing["hours"].sum()) if not existing.empty else 0.0
 
-    st.caption("Хийсэн ажил бүрээ нэг мөрөнд бичнэ. Доод талын ➕ дээр дарж мөр нэмнэ.")
-    edited = st.data_editor(
-        _empty_rows(),
-        key=f"editor_{report_date}",
-        num_rows="dynamic",
-        width="stretch",
-        column_config={
-            "Ажил": st.column_config.TextColumn(required=True, width="large"),
-            "Тайлбар": st.column_config.TextColumn(width="medium"),
-            "Ангилал": st.column_config.SelectboxColumn(options=db.CATEGORIES, required=True),
-            "Цаг": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Төлөв": st.column_config.SelectboxColumn(options=db.STATUSES, required=True),
-            "Гүйцэтгэл %": st.column_config.NumberColumn(min_value=0, max_value=100, step=10),
-            "Дуусах хугацаа": st.column_config.DateColumn(format="YYYY-MM-DD"),
-            "Асуудал": st.column_config.TextColumn(help="Тулгарсан саад, асуудал (байвал)"),
-        },
-    )
+    # ---------- Нэг ажил нэмэх форм
+    with st.form("task_form", clear_on_submit=True, border=True):
+        st.markdown("**➕ Хийсэн ажил нэмэх**")
+        task = st.text_input("Ажил*", placeholder="Жишээ нь: Сарын борлуулалтын тайлан бэлтгэсэн")
+        c1, c2 = st.columns(2)
+        hours = c1.number_input("Зарцуулсан цаг*", min_value=0.5, max_value=16.0, value=1.0, step=0.5)
+        status = c2.selectbox("Төлөв", db.STATUSES)
+        category = st.selectbox("Ангилал", db.CATEGORIES)
+        with st.expander("Нэмэлт мэдээлэл (заавал биш)"):
+            progress = st.slider("Гүйцэтгэл %", 0, 100, 100, step=10)
+            deadline = st.date_input("Дуусах хугацаа", value=None, format="YYYY-MM-DD")
+            description = st.text_area("Тайлбар", height=70)
+            issues = st.text_area("Тулгарсан асуудал", height=70)
+        submitted = st.form_submit_button("Нэмэх", type="primary", width="stretch")
 
-    rows = edited[edited["Ажил"].fillna("").str.strip() != ""]
-    total = rows["Цаг"].fillna(0).sum()
-    st.metric("Энэ удаа оруулах нийт цаг", f"{total:g}")
-    if total + (existing["hours"].sum() if not existing.empty else 0) > 12:
-        st.warning("Өдрийн нийт цаг 12-оос их байна. Зөв эсэхийг шалгана уу.")
-
-    if st.button("🔮 Хоцрох эрсдэлийг ML-ээр шалгах", disabled=rows.empty,
-                 help="15-р хичээлийн ангиллын загвар: ажлын ангилал, цаг, дуусах хугацаа, таны сүүлийн ачааллаас хоцрох магадлалыг тооцно"):
-        with st.spinner("Загвар ажиллаж байна..."):
-            model = agent.get_delay_model()
-        if model is None:
-            st.info("Загвар сургах өгөгдөл хараахан хангалтгүй байна.")
+    if submitted:
+        if not task.strip():
+            st.error("Ажлын нэрийг бичнэ үү.")
         else:
-            tasks = pd.DataFrame({"category": rows["Ангилал"], "hours": rows["Цаг"],
-                                  "deadline": pd.to_datetime(rows["Дуусах хугацаа"], errors="coerce")})
-            hist = db.load_reports(user_id=user["id"])
-            risk = ml.predict_risk(model, hist, user["id"], user.get("department"), tasks, report_date)
-            out = pd.DataFrame({"Ажил": rows["Ажил"].values, "Хоцрох магадлал": (risk * 100).round(0)})
-            out["Түвшин"] = pd.cut(out["Хоцрох магадлал"], [-1, 40, 60, 101], labels=["🟢 Бага", "🟡 Дунд", "🔴 Өндөр"])
-            st.dataframe(out, hide_index=True, width="stretch",
-                         column_config={"Хоцрох магадлал": st.column_config.ProgressColumn(format="%d%%", min_value=0, max_value=100)})
-            st.caption("Таамаг нь зөвлөмж төдий. Эрсдэл өндөр бол менежертэйгээ хугацаа, ачааллаа ярилцаарай.")
+            record = dict(
+                report_date=report_date.isoformat(), task=task.strip(), description=description.strip() or None,
+                category=category, hours=float(hours), status=status,
+                progress=100 if status == "Дууссан" else int(progress),
+                deadline=deadline.isoformat() if deadline else None, issues=issues.strip() or None,
+            )
+            db.add_reports(user["id"], [record])
+            msg = f"✅ \"{record['task']}\" нэмэгдлээ ({hours:g} цаг)."
+            if status != "Дууссан":
+                p = _risk_for(user, record, report_date)
+                if p is not None:
+                    msg += f" Хоцрох эрсдэл: {_risk_label(p)} ({p * 100:.0f}%)."
+            if done_hours + hours > DAY_LIMIT:
+                msg += f" ⚠️ Өнөөдрийн нийт цаг {done_hours + hours:g} боллоо."
+            st.session_state["flash"] = msg
+            st.rerun()
 
-    if st.button("💾 Хадгалах", type="primary", disabled=rows.empty):
-        records = rows_to_records(rows, report_date)
-        n = db.add_reports(user["id"], records)
-        st.session_state["flash"] = f"{n} ажил амжилттай хадгалагдлаа."
-        st.session_state.pop(f"editor_{report_date}", None)
-        st.rerun()
+    # ---------- Тухайн өдрийн ажлууд
+    st.markdown(f"**{report_date} — оруулсан ажлууд** · нийт **{done_hours:g} цаг**")
+    if done_hours > DAY_LIMIT:
+        st.warning(f"Энэ өдрийн нийт цаг {done_hours:g} байна ({DAY_LIMIT}-аас их). Зөв эсэхийг шалгана уу.")
+    if existing.empty:
+        st.info("Одоогоор ажил оруулаагүй байна. Дээрх формоор хийсэн ажил бүрээ нэмнэ үү.")
+        return
+    icons = {"Дууссан": "✅", "Хийгдэж байна": "🔄", "Хоцорсон": "⏰", "Эхлээгүй": "⏸️"}
+    for r in existing.sort_values("id").itertuples():
+        with st.container(border=True):
+            c1, c2 = st.columns([5, 1])
+            c1.markdown(f"{icons.get(r.status, '')} **{r.task}**  \n{r.hours:g} цаг · {r.status} · {r.category or ''}"
+                        + (f"  \n⚠️ {r.issues}" if isinstance(r.issues, str) and r.issues else ""))
+            if c2.button("🗑️", key=f"del{r.id}", help="Устгах"):
+                db.delete_report(int(r.id), user_id=user["id"])
+                st.session_state["flash"] = "Устгагдлаа."
+                st.rerun()

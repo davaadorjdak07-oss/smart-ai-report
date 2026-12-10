@@ -6,6 +6,12 @@ import ai
 import db
 from views.common import allowed_departments, current_user
 
+EMPLOYEE_EXAMPLES = [
+    "Энэ долоо хоногийн тайлангаа бичиж өг",
+    "Миний дуусаагүй ажлууд юу вэ?",
+    "Энэ долоо хоногт хэдэн цаг ажилласан бэ?",
+    "4 цагийн тайлан бичих ажлыг маргааш дуусгах эрсдэл хэр вэ?",
+]
 EXAMPLES = [
     "Энэ долоо хоногт хэн хамгийн их ачаалалтай байна?",
     "Энэ сарын хоцорсон ажлуудыг жагсаа",
@@ -17,9 +23,14 @@ EXAMPLES = [
 
 def render():
     user = current_user()
-    st.header("🤖 AI агент")
-    st.caption("Агент нь асуултыг ойлгоод мэдээллийн сангаас хэрэгсэл (tool) дуудаж, бодит тоонд тулгуурлан хариулна. "
-               "Өмнөх яриа болон таны 'санаарай' гэсэн тэмдэглэлийг санана.")
+    is_employee = user["role"] == "employee"
+    st.header("🤖 AI туслах")
+    if is_employee:
+        st.caption("Өөрийн тайлангаар асуулт асууж, тайлангаа бичүүлж, хоцрох эрсдэлээ шалгана. "
+                   "Туслах зөвхөн таны өөрийн мэдээллийг хардаг.")
+    else:
+        st.caption("Агент нь асуултыг ойлгоод мэдээллийн сангаас хэрэгсэл (tool) дуудаж, бодит тоонд тулгуурлан хариулна. "
+                   "Өмнөх яриа болон таны 'санаарай' гэсэн тэмдэглэлийг санана.")
 
     ok, models = ai.ollama_status()
     with st.sidebar:
@@ -46,10 +57,11 @@ def render():
                 st.caption("🔧 " + m["tools_used"])
 
     st.write("Жишээ асуулт:")
-    cols = st.columns(len(EXAMPLES))
+    examples = EMPLOYEE_EXAMPLES if is_employee else EXAMPLES
     clicked = None
-    for c, ex in zip(cols, EXAMPLES):
-        if c.button(ex, key=ex, width="stretch"):
+    cols = st.columns(2)
+    for i, ex in enumerate(examples):
+        if cols[i % 2].button(ex, key=ex, width="stretch"):
             clicked = ex
     question = st.chat_input("Асуултаа бичнэ үү...") or clicked
     if question:

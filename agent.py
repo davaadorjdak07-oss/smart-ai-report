@@ -20,7 +20,7 @@ import analytics
 import db
 import ml
 import privacy
-from prompts import AGENT_SYSTEM_PROMPT
+from prompts import AGENT_SYSTEM_PROMPT, EMPLOYEE_AGENT_SYSTEM_PROMPT
 
 MAX_STEPS = 5
 PERIOD_ENUM = list(analytics.PERIODS)
@@ -55,9 +55,27 @@ TOOLS = [
 ]
 
 
+EMPLOYEE_EXTRA_TOOLS = [
+    _fn("list_my_open_tasks", "Миний дуусаагүй (хийгдэж байгаа, хоцорсон, эхлээгүй) ажлууд, дуусах хугацаатай нь"),
+    _fn("write_my_report", "Миний тайланг (хийсэн ажил, үргэлжилж буй ажил, асуудал) удирдлагад илгээх бэлэн текст болгох",
+        {"period": _period}),
+]
+# Ажилтан зөвхөн өөрийн өгөгдөлтэй ажиллах хэрэгслүүд
+EMPLOYEE_TOOL_NAMES = {"get_kpis", "list_delayed_tasks", "predict_delay_risk", "save_memory",
+                       "list_my_open_tasks", "write_my_report"}
+MANAGER_TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
+
+
 class Agent:
     def __init__(self, user: dict, allowed_departments: list[str] | None):
         self.user, self.allowed = user, allowed_departments
+        self.self_only = user["role"] == "employee"  # ажилтан зөвхөн өөрийн тайланг харна
+
+    @property
+    def tools(self) -> list[dict]:
+        if self.self_only:
+            return [t for t in TOOLS + EMPLOYEE_EXTRA_TOOLS if t["function"]["name"] in EMPLOYEE_TOOL_NAMES]
+        return TOOLS
 
     # ------------------------------------------------------------ хэрэгслүүд
     def _dep(self, department):
@@ -67,6 +85,9 @@ class Agent:
 
     def _load(self, period, department=None):
         start, end, ps, pe = analytics.compare_ranges(period if period in PERIOD_ENUM else "week", date.today())
+        if self.self_only:
+            uid = self.user["id"]
+            return db.load_reports(start, end, user_id=uid), db.load_reports(ps, pe, user_id=uid), start, end
         dep = self._dep(department)
         return db.load_reports(start, end, department=dep), db.load_reports(ps, pe, department=dep), start, end
 
@@ -110,7 +131,9 @@ class Agent:
         rows = fc.forecast.assign(report_date=fc.forecast["report_date"].dt.date.astype(str), hours=fc.forecast["hours"].round(1))
         return {"таамаг": rows.to_dict("records"), "загварын_алдаа_MAE_цаг": round(fc.mae, 1), "R2": round(fc.r2, 2)}
 
-    def predict_delay_risk(self, employee, category, hours, lead_days):
+    def predict_delay_risk(self, category, hours, lead_days, employee=None):
+        if self.self_only:
+            employee = self.user["username"]
         users = db.list_users()
         u = users[users["full_name"].str.contains(str(employee), case=False) | (users["username"] == employee)]
         if u.empty:
@@ -126,12 +149,42 @@ class Agent:
         return {"ажилтан": u["full_name"], "хоцрох_магадлал": round(p, 2),
                 "түвшин": "Өндөр" if p >= 0.6 else "Дунд" if p >= 0.4 else "Бага"}
 
+    def list_my_open_tasks(self):
+        df = db.load_reports(start=date.today() - pd.Timedelta(days=30), user_id=self.user["id"])
+        df = df[df["status"] != "Дууссан"]
+        if df.empty:
+            return {"дуусаагүй_ажил": [], "тайлбар": "Сүүлийн 30 хоногт дуусаагүй ажил алга"}
+        items = df.sort_values("deadline")[["report_date", "task", "status", "progress", "deadline"]].head(20)
+        items = items.assign(report_date=items["report_date"].dt.date.astype(str),
+                             deadline=items["deadline"].dt.date.astype(str).replace("NaT", "-"))
+        return {"дуусаагүй_ажил": items.to_dict("records")}
+
+    def write_my_report(self, period="week"):
+        df, prev, s, e = self._load(period)
+        uid = self.user["id"]
+        df = df[df["user_id"] == uid]
+        if df.empty:
+            return {"тайлан": f"{s} – {e} хугацаанд тайлан оруулаагүй байна."}
+        k = analytics.kpis(df)
+        done = df[df["status"] == "Дууссан"].groupby("task")["hours"].sum().sort_values(ascending=False)
+        ongoing = df[df["status"] != "Дууссан"].drop_duplicates("task")
+        issues = df["issues"].dropna().unique()
+        lines = [f"**{self.user['full_name']} — {analytics.PERIOD_TITLES.get(period, '')} тайлан ({s} – {e})**", "",
+                 f"Нийт {k['hours']:.1f} цаг ажиллаж, {k['reports']} ажлын {k['done_rate']:.0f}%-ийг дуусгасан.", "",
+                 "**Хийж дуусгасан ажил:**"]
+        lines += [f"- {t} ({h:g} цаг)" for t, h in done.head(10).items()] or ["- (байхгүй)"]
+        lines += ["", "**Үргэлжилж буй / хоцорсон ажил:**"]
+        lines += [f"- {r.task} — {r.status}, {r.progress}%" for r in ongoing.head(10).itertuples()] or ["- (байхгүй)"]
+        lines += ["", "**Тулгарсан асуудал:**"] + ([f"- {i}" for i in issues[:5]] or ["- (байхгүй)"])
+        lines += ["", "**Дараагийн алхам:** Үргэлжилж буй ажлуудаа дуусгах, хоцорсон ажлынхаа шинэ хугацааг менежертэйгээ тохирох."]
+        return {"тайлан": "\n".join(lines)}
+
     def save_memory(self, note):
         db.add_memory(self.user["id"], note)
         return {"хадгалсан": note}
 
     def call_tool(self, name, args) -> str:
-        fn = getattr(self, name, None) if name in {t["function"]["name"] for t in TOOLS} else None
+        fn = getattr(self, name, None) if name in {t["function"]["name"] for t in self.tools} else None
         if fn is None:
             return json.dumps({"алдаа": f"'{name}' хэрэгсэл байхгүй"}, ensure_ascii=False)
         try:
@@ -142,10 +195,11 @@ class Agent:
     # ------------------------------------------------------------ LLM (Ollama) горим
     def system_prompt(self):
         mems = db.list_memories(self.user["id"])
-        return AGENT_SYSTEM_PROMPT.format(
+        template = EMPLOYEE_AGENT_SYSTEM_PROMPT if self.self_only else AGENT_SYSTEM_PROMPT
+        return template.format(
             memories="\n".join(f"- {m['note']}" for m in mems) or "(хоосон)",
             today=date.today().isoformat(), user=self.user["full_name"], role=db.ROLES[self.user["role"]],
-            scope="бүх хэлтэс" if self.allowed is None else ", ".join(self.allowed))
+            scope="зөвхөн өөрийн тайлан" if self.self_only else "бүх хэлтэс" if self.allowed is None else ", ".join(self.allowed))
 
     def run_llm(self, question: str, model: str, anonymize=True) -> tuple[str, list[str]]:
         masker = privacy.NameMasker(names=db.list_users()["full_name"].tolist()) if anonymize else None
@@ -159,7 +213,7 @@ class Agent:
         used = []
         for _ in range(MAX_STEPS):
             r = requests.post(f"{ai.OLLAMA_URL}/api/chat", timeout=300, json={
-                "model": model, "messages": messages, "tools": TOOLS, "stream": False, "options": {"temperature": 0.2}})
+                "model": model, "messages": messages, "tools": self.tools, "stream": False, "options": {"temperature": 0.2}})
             r.raise_for_status()
             msg = r.json()["message"]
             calls = msg.get("tool_calls") or []
@@ -181,27 +235,35 @@ class Agent:
         period = ("day" if "өнөөдөр" in q else "month" if "сар" in q else "quarter" if "улирал" in q else "week")
         names = db.list_users()["full_name"].tolist()
         person = next((n for n in names if n.split()[0].lower() in q), None)
+        if self.self_only:
+            person = self.user["full_name"]
 
         if q.startswith("санаарай") or "санаж ав" in q:
             note = question.split(":", 1)[-1].strip()
             name, args = "save_memory", {"note": note}
+        elif self.self_only and any(w in q for w in ["тайлан бич", "тайлан бэлд", "тайлангаа", "нэгтг", "бичиж өг"]):
+            name, args = "write_my_report", {"period": period}
+        elif self.self_only and any(w in q for w in ["дуусаагүй", "үлдсэн", "хийх ёстой", "юу хийх"]):
+            name, args = "list_my_open_tasks", {}
         elif "эрсдэл" in q and person:
             m = re.search(r"(\d+(?:[.,]\d+)?)\s*цаг", q)
             lead = 0 if "өнөөдөр" in q else 1 if "маргааш" in q else int(re.search(r"(\d+)\s*(?:хоног|өдөр)", q).group(1)) if re.search(r"(\d+)\s*(?:хоног|өдөр)", q) else 2
             cat = next((c for c in db.CATEGORIES if c.split()[0].lower()[:6] in q), "Үндсэн ажил")
             name, args = "predict_delay_risk", {"employee": person.split()[0], "category": cat,
                                                 "hours": float(m.group(1).replace(",", ".")) if m else 2.0, "lead_days": lead}
-        elif "таамаг" in q or "ирэх" in q:
+        elif not self.self_only and ("таамаг" in q or "ирэх" in q):
             name, args = "forecast_workload", {"days": 5}
         elif "хоцр" in q or "хоцор" in q:
             name, args = "list_delayed_tasks", {"period": period, "employee": person.split()[0] if person else None}
-        elif person:
+        elif person and not self.self_only:
             name, args = "get_employee_summary", {"employee": person.split()[0], "period": period}
-        elif "ачаал" in q:
+        elif "ачаал" in q and not self.self_only:
             name, args = "get_workload", {"period": period}
         else:
             name, args = "get_kpis", {"period": period}
         result = json.loads(self.call_tool(name, args))
+        if name == "write_my_report":
+            return result["тайлан"] + "\n\n_(Хуулж аваад менежертээ илгээж болно.)_", [f"{name}({json.dumps(args, ensure_ascii=False)})"]
         text = (f"_(Ollama холбогдоогүй тул энгийн горимоор `{name}` хэрэгслийг дуудаж, үр дүнг шууд харууллаа.)_\n\n"
                 + to_markdown(result))
         return text, [f"{name}({json.dumps(args, ensure_ascii=False)})"]
@@ -226,7 +288,8 @@ COL_LABELS = {
     "employee": "Ажилтан", "department": "Хэлтэс", "hours": "Цаг", "avg_daily_hours": "Өдрийн дундаж",
     "done_rate": "Дууссан %", "delayed": "Хоцорсон", "load_level": "Ачаалал", "report_date": "Огноо",
     "task": "Ажил", "issues": "Асуудал", "reports": "Мөр", "employees": "Ажилтан", "done_rate_pct": "Дууссан %",
-    "avg_hours": "Өдрийн дундаж цаг", "issues_count": "Асуудал",
+    "avg_hours": "Өдрийн дундаж цаг", "issues_count": "Асуудал", "status": "Төлөв", "progress": "Гүйцэтгэл %",
+    "deadline": "Дуусах хугацаа",
 }
 
 

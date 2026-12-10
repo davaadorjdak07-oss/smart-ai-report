@@ -127,3 +127,19 @@ def test_bulk_user_import(mods):
     assert user["role"] == "manager" and user["department"] == "Санхүү"
     assert db.change_password(user["id"], pw, "шинэнууцүг123")
     assert db.authenticate("newbie", "шинэнууцүг123")
+
+
+def test_employee_agent_sees_only_own_data(mods):
+    import json
+    db, agent = mods["db"], mods["agent"]
+    emp = db.authenticate("saraa", "1234")
+    bot = agent.Agent(emp, ["Борлуулалт"])
+    names = {t["function"]["name"] for t in bot.tools}
+    assert "get_workload" not in names and "get_employee_summary" not in names
+    assert "алдаа" in json.loads(bot.call_tool("get_employee_summary", {"employee": "Бат", "period": "week"}))
+    res = json.loads(bot.call_tool("list_delayed_tasks", {"period": "quarter", "employee": "Бат"}))
+    assert all(r["employee"] == emp["full_name"] for r in res["жагсаалт"])
+    report = json.loads(bot.call_tool("write_my_report", {"period": "month"}))["тайлан"]
+    assert emp["full_name"] in report
+    risk = json.loads(bot.call_tool("predict_delay_risk", {"employee": "Бат", "category": "Уулзалт", "hours": 1, "lead_days": 2}))
+    assert risk["ажилтан"] == emp["full_name"]

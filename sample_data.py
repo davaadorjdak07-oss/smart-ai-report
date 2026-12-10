@@ -89,6 +89,7 @@ def generate(days=200, seed=42):
             target_hours *= 0.9 + 0.2 * (days - offset) / days  # ачаалал аажмаар өсөх хандлага
             if d.day >= 25:  # сарын эцсийн ачаалал (тайлан, тооцоо)
                 target_hours += 1.5 if u.department == "Санхүү" else 0.7
+            target_hours = min(target_hours, 11.5)
             n_tasks = random.randint(2, 4)
             weights = [random.uniform(0.5, 1.5) for _ in range(n_tasks)]
             for w in weights:
@@ -120,7 +121,7 @@ def generate(days=200, seed=42):
                 )
         # Өгөгдөл цэвэрлэх хичээлд зориулж санаатай "бохир" мөрүүд (давхардал, хэт их цаг, хоосон ангилал)
         if rows and u.role == "employee":
-            rows.append(dict(rows[-1]))
+            rows.append(dict(rows[len(rows) // 4]))
             bad = dict(rows[len(rows) // 2]); bad["hours"] = 30.0; rows.append(bad)
             rows[len(rows) // 3]["category"] = None
         total += db.add_reports(u.id, rows, source="sample")

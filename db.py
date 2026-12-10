@@ -341,3 +341,11 @@ def list_memories(user_id) -> list[dict]:
 def delete_memory(user_id, memory_id):
     with get_conn() as conn:
         conn.execute(agent_memory.delete().where((agent_memory.c.id == memory_id) & (agent_memory.c.user_id == user_id)))
+
+
+def update_report_status(report_id: int, user_id: int, status: str, progress: int | None = None):
+    values = {"status": status}
+    if progress is not None:
+        values["progress"] = progress
+    with get_conn() as conn:
+        conn.execute(reports.update().where((reports.c.id == report_id) & (reports.c.user_id == user_id)).values(**values))

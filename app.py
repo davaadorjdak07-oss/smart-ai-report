@@ -8,7 +8,7 @@ import streamlit as st
 
 import db
 import sample_data
-from views import account, agent_chat, ai_policy, ai_summary, dashboard, import_excel, ml_page, my_reports, report_entry, users
+from views import account, my_dashboard, agent_chat, ai_policy, ai_summary, dashboard, import_excel, ml_page, my_reports, report_entry, users
 from views.common import can_manage
 
 st.set_page_config(page_title="SMART AI REPORT", page_icon="📊", layout="wide")
@@ -145,7 +145,9 @@ def main():
     pages = {
         "Ажилтан": [
             st.Page(report_entry.render, title="Тайлан оруулах", icon="📝", url_path="entry", default=True),
-            st.Page(my_reports.render, title="Миний тайлан", icon="📋", url_path="my"),
+            st.Page(my_dashboard.render, title="Миний самбар", icon="📈", url_path="me"),
+            st.Page(agent_chat.render, title="AI туслах", icon="🤖", url_path="agent"),
+            st.Page(my_reports.render, title="Миний тайлангийн түүх", icon="📋", url_path="my"),
             st.Page(account.render, title="Миний бүртгэл", icon="🔑", url_path="account"),
             st.Page(ai_policy.render, title="AI ёс зүйн бодлого", icon="⚖️", url_path="policy"),
         ]
@@ -154,7 +156,6 @@ def main():
         pages["Удирдлага"] = [
             st.Page(dashboard.render, title="Удирдлагын самбар", icon="📊", url_path="dashboard"),
             st.Page(ai_summary.render, title="AI дүгнэлт", icon="✨", url_path="ai"),
-            st.Page(agent_chat.render, title="AI агент", icon="🤖", url_path="agent"),
             st.Page(ml_page.render, title="ML шинжилгээ", icon="🧠", url_path="ml"),
             st.Page(import_excel.render, title="Excel импорт", icon="📥", url_path="import"),
         ]
