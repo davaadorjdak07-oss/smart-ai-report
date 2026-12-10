@@ -1,5 +1,6 @@
 """SMART AI REPORT – Байгууллагын тайлан, ажлын ачааллыг бууруулах ухаалаг систем.
 Ажиллуулах: streamlit run app.py"""
+import importlib
 import os
 from pathlib import Path
 
@@ -30,6 +31,11 @@ st.session_state["demo"] = DEMO
 
 def ensure_demo_data():
     """Демо горимд жишээ өгөгдлийг автоматаар үүсгэж, хуучирсан бол шинэчилнэ (давхар ажиллахаас хамгаалсан)."""
+    global sample_data
+    if not hasattr(sample_data, "generate_if_needed"):
+        # Код шинэчлэгдэх үед (hot reload) хуучин модуль санах ойд үлдсэн бол дахин ачаална
+        importlib.reload(db)
+        sample_data = importlib.reload(sample_data)
     sample_data.generate_if_needed()
 
 
