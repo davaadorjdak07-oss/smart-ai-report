@@ -1,0 +1,22 @@
+# Апп + Ollama хамт асаах: docker compose up -d
+# Дараа нь загвар татах: docker compose exec ollama ollama pull qwen2.5:7b
+services:
+  app:
+    build: .
+    ports:
+      - "8501:8501"
+    environment:
+      - OLLAMA_URL=http://ollama:11434
+      - OLLAMA_MODEL=qwen2.5:7b
+    volumes:
+      - ./data:/app/data        # SQLite мэдээллийн сан контейнер устсан ч хадгалагдана
+    depends_on:
+      - ollama
+    restart: unless-stopped
+  ollama:
+    image: ollama/ollama
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+volumes:
+  ollama:

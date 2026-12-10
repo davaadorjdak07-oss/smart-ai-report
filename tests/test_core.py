@@ -1,0 +1,92 @@
+"""Үндсэн функцуудын автомат тест: pytest -q"""
+import importlib
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+
+@pytest.fixture(scope="session")
+def mods(tmp_path_factory):
+    os.environ["SMART_REPORT_DB"] = str(tmp_path_factory.mktemp("db") / "test.db")
+    import db
+    importlib.reload(db)
+    import sample_data
+    importlib.reload(sample_data)
+    sample_data.generate(days=120)
+    import analytics, ml, privacy, agent, importer  # noqa: E401
+    return dict(db=db, analytics=analytics, ml=ml, privacy=privacy, agent=agent, importer=importer)
+
+
+def test_login(mods):
+    db = mods["db"]
+    assert db.authenticate("admin", "1234")["role"] == "admin"
+    assert db.authenticate("admin", "буруу") is None
+
+
+def test_period_ranges(mods):
+    a = mods["analytics"]
+    assert a.period_range("week", date(2026, 12, 10)) == (date(2026, 12, 7), date(2026, 12, 13))
+    assert a.period_range("quarter", date(2026, 12, 10)) == (date(2026, 10, 1), date(2026, 12, 31))
+    s, e, ps, pe = a.compare_ranges("month", date(2026, 12, 10), today=date(2026, 12, 10))
+    assert (s, e, ps, pe) == (date(2026, 12, 1), date(2026, 12, 10), date(2026, 11, 1), date(2026, 11, 10))
+
+
+def test_clean_removes_dirty_rows(mods):
+    df = mods["db"].load_reports()
+    clean, log = mods["ml"].clean(df)
+    assert len(clean) < len(df)
+    assert clean["hours"].max() <= mods["ml"].MAX_HOURS_PER_TASK
+    assert clean["category"].notna().all()
+
+
+def test_delay_model_beats_random(mods):
+    ml = mods["ml"]
+    res = ml.train_delay_models(ml.clean(mods["db"].load_reports())[0])
+    assert res is not None
+    assert res.table["ROC-AUC"].max() > 0.6
+    # Гүн хязгааргүй мод overfit хийх ёстой
+    deep = res.table.set_index("Загвар").loc["Decision Tree (гүн хязгааргүй)"]
+    assert deep["F1 (train)"] - deep["F1 (test)"] > 0.3
+
+
+def test_name_masking(mods):
+    m = mods["privacy"].NameMasker(names=["Сараа Дорж", "Бат"])
+    masked = m.mask("Сараа Дорж ба Бат хоцорсон")
+    assert "Сараа" not in masked and "Бат " not in masked
+    assert m.unmask(masked) == "Сараа Дорж ба Бат хоцорсон"
+
+
+def test_agent_tools_respect_scope(mods):
+    db, agent = mods["db"], mods["agent"]
+    mgr = db.authenticate("sales_manager", "1234")
+    bot = agent.Agent(mgr, ["Борлуулалт"])
+    import json
+    res = json.loads(bot.call_tool("get_workload", {"period": "quarter", "department": "Санхүү"}))
+    assert {r["department"] for r in res["ажилтнууд"]} == {"Борлуулалт"}
+    assert "алдаа" in json.loads(bot.call_tool("no_such_tool", {}))
+
+
+def test_excel_import_validation(mods):
+    imp = mods["importer"]
+    raw = pd.DataFrame({"report_date": ["2026-12-01", "bad"], "employee": ["bat", "nobody"], "task": ["A", "B"],
+                        "hours": [2, 3], "status": ["Дууссан", "Дууссан"]})
+    valid, errors = imp.validate(raw)
+    assert len(valid) == 1 and len(errors) == 1
+
+
+def test_summary_prompt_has_no_real_names(mods):
+    from datetime import date
+    import prompts
+    a, db = mods["analytics"], mods["db"]
+    s, e, ps, pe = a.compare_ranges("month", date.today())
+    facts = a.build_facts(db.load_reports(s, e), db.load_reports(ps, pe), "t", s, e)
+    masked = mods["privacy"].NameMasker(facts).facts
+    prompt = prompts.summary_prompt(masked)
+    assert not [n for n in db.list_users()["full_name"] if n in prompt]

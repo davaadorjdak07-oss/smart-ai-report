@@ -1,0 +1,3 @@
+# 16-р хичээл: Hugging Face загвар (заавал биш, ~2GB torch татна)
+-r requirements.txt
+sentence-transformers>=3.0
