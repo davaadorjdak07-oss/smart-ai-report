@@ -70,13 +70,6 @@ def ensure_demo_data():
     sample_data.generate_if_needed()
 
 
-DEMO_ACCOUNTS = [
-    ("gerelgua", "Захирал (админ) — бүх хэлтэс, самбар, AI, ML, хэрэглэгч удирдах"),
-    ("davaadorj", "Менежер — зөвхөн Сургалтын алба"),
-    ("tushig", "Багш (ажилтан) — тайлан оруулах, хоцрох эрсдэл"),
-]
-
-
 def first_run():
     st.title("📊 SMART AI REPORT")
     st.subheader("Анхны тохиргоо")
@@ -107,9 +100,7 @@ def login():
     st.title("📊 SMART AI REPORT")
     st.caption("Байгууллагын тайлан, ажлын ачааллыг бууруулах ухаалаг систем")
     if DEMO:
-        st.info("**Демо хувилбар.** Доорх бүртгэлээр нэвтэрч үзнэ үү. Бүгдийн нууц үг: `1234`. "
-                "Онлайн хувилбарт локал AI (Ollama) байхгүй тул AI дүгнэлт, агент энгийн горимоор ажиллана.")
-        st.table({"Нэвтрэх нэр": [a for a, _ in DEMO_ACCOUNTS], "Юуг үзэх вэ": [b for _, b in DEMO_ACCOUNTS]})
+        st.info("**Демо хувилбар.** Онлайн хувилбарт локал AI (Ollama) байхгүй тул AI дүгнэлт, агент энгийн горимоор ажиллана.")
     with st.form("login"):
         username = st.text_input("Нэвтрэх нэр")
         password = st.text_input("Нууц үг", type="password")
