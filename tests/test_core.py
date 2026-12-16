@@ -26,8 +26,8 @@ def mods(tmp_path_factory):
 
 def test_login(mods):
     db = mods["db"]
-    assert db.authenticate("admin", "1234")["role"] == "admin"
-    assert db.authenticate("admin", "буруу") is None
+    assert db.authenticate("gerelgua", "1234")["role"] == "admin"
+    assert db.authenticate("gerelgua", "буруу") is None
 
 
 def test_period_ranges(mods):
@@ -65,17 +65,17 @@ def test_name_masking(mods):
 
 def test_agent_tools_respect_scope(mods):
     db, agent = mods["db"], mods["agent"]
-    mgr = db.authenticate("sales_manager", "1234")
-    bot = agent.Agent(mgr, ["Борлуулалт"])
+    mgr = db.authenticate("davaadorj", "1234")
+    bot = agent.Agent(mgr, ["Сургалтын алба"])
     import json
-    res = json.loads(bot.call_tool("get_workload", {"period": "quarter", "department": "Санхүү"}))
-    assert {r["department"] for r in res["ажилтнууд"]} == {"Борлуулалт"}
+    res = json.loads(bot.call_tool("get_workload", {"period": "quarter", "department": "Захиргаа аж ахуй"}))
+    assert {r["department"] for r in res["ажилтнууд"]} == {"Сургалтын алба"}
     assert "алдаа" in json.loads(bot.call_tool("no_such_tool", {}))
 
 
 def test_excel_import_validation(mods):
     imp = mods["importer"]
-    raw = pd.DataFrame({"report_date": ["2026-12-01", "bad"], "employee": ["bat", "nobody"], "task": ["A", "B"],
+    raw = pd.DataFrame({"report_date": ["2026-12-01", "bad"], "employee": ["nomin", "nobody"], "task": ["A", "B"],
                         "hours": [2, 3], "status": ["Дууссан", "Дууссан"]})
     valid, errors = imp.validate(raw)
     assert len(valid) == 1 and len(errors) == 1
@@ -113,7 +113,7 @@ def test_demo_seeding_is_safe_under_concurrency(mods):
 def test_bulk_user_import(mods):
     import io
     imp, db = mods["importer"], mods["db"]
-    df = pd.DataFrame({"Нэвтрэх нэр": ["newbie", "admin", "bad name"], "Бүтэн нэр": ["Шинэ Хүн", "X", "Y"],
+    df = pd.DataFrame({"Нэвтрэх нэр": ["newbie", "gerelgua", "bad name"], "Бүтэн нэр": ["Шинэ Хүн", "X", "Y"],
                        "Хэлтэс": ["Санхүү", "Санхүү", "Санхүү"], "Эрх": ["Менежер", "Ажилтан", "Ажилтан"]})
     buf = io.BytesIO()
     df.to_excel(buf, index=False)
@@ -132,14 +132,14 @@ def test_bulk_user_import(mods):
 def test_employee_agent_sees_only_own_data(mods):
     import json
     db, agent = mods["db"], mods["agent"]
-    emp = db.authenticate("saraa", "1234")
-    bot = agent.Agent(emp, ["Борлуулалт"])
+    emp = db.authenticate("tushig", "1234")
+    bot = agent.Agent(emp, ["Сургалтын алба"])
     names = {t["function"]["name"] for t in bot.tools}
     assert "get_workload" not in names and "get_employee_summary" not in names
-    assert "алдаа" in json.loads(bot.call_tool("get_employee_summary", {"employee": "Бат", "period": "week"}))
+    assert "алдаа" in json.loads(bot.call_tool("get_employee_summary", {"employee": "Номин", "period": "week"}))
     res = json.loads(bot.call_tool("list_delayed_tasks", {"period": "quarter", "employee": "Бат"}))
     assert all(r["employee"] == emp["full_name"] for r in res["жагсаалт"])
     report = json.loads(bot.call_tool("write_my_report", {"period": "month"}))["тайлан"]
     assert emp["full_name"] in report
-    risk = json.loads(bot.call_tool("predict_delay_risk", {"employee": "Бат", "category": "Уулзалт", "hours": 1, "lead_days": 2}))
+    risk = json.loads(bot.call_tool("predict_delay_risk", {"employee": "Номин", "category": "Уулзалт", "hours": 1, "lead_days": 2}))
     assert risk["ажилтан"] == emp["full_name"]
